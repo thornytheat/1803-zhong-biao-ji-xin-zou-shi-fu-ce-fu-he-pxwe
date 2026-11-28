@@ -77,3 +77,29 @@ def test_area_impact_accounts_for_reallocation(session):
         after=watch_build_plan(session.candidates,watch_BASE_CAPACITY,[watch_result['area']])
         assert watch_result['released']==watch_default.remaining-after.remaining
         assert watch_result['affected']==len(watch_affected(watch_default,after))
+
+
+def test_drift_hold_routes_to_manual_and_frees_minutes_for_other_areas(session):
+    area=watch_AREA_NAMES[0]
+    other=watch_AREA_NAMES[1]
+    watch_held=replace(session.candidates[0],area=area,reasons=(),prediction=50.)
+    watch_free=replace(session.candidates[1],area=other,reasons=(),prediction=50.)
+    plan=watch_build_plan([watch_held,watch_free],watch_BASE_CAPACITY,drift_holds=[area])
+    by_ref={item.candidate.reference:item for item in plan.queue}
+    assert by_ref[watch_held.reference].state=='manual'
+    assert by_ref[watch_held.reference].resolution==('AREA_DRIFT_SUSPENDED',)
+    assert by_ref[watch_free.reference].state=='scheduled'
+    # 暂缓工位不预留任何分钟，恒温台容量完整留给合格工位。
+    assert dict(plan.area_usage)[area]==0
+    assert plan.remaining==watch_BASE_CAPACITY-watch_free.request
+    assert plan.summary()['used']==watch_free.request
+
+
+def test_drift_hold_is_distinct_from_manual_unavailable_area(session):
+    area=watch_AREA_NAMES[0]
+    watch_clean=replace(session.candidates[0],area=area,reasons=(),prediction=50.)
+    watch_drift=watch_build_plan([watch_clean],watch_BASE_CAPACITY,drift_holds=[area])
+    watch_unavailable=watch_build_plan([watch_clean],watch_BASE_CAPACITY,excluded=[area])
+    assert watch_drift.queue[0].state=='manual'
+    assert watch_unavailable.queue[0].state=='held'
+    assert watch_unavailable.queue[0].resolution==('AREA_UNAVAILABLE',)

@@ -4,7 +4,9 @@ const $ = id => document.getElementById(id);
 const statusLabels = {scheduled:'已排入',manual:'人工复核',waiting:'等待容量',monitor:'持续观测',held:'分区暂停'};
 const reasonLabels = {AREA_UNAVAILABLE:'分区暂停',CAPACITY_SHORTFALL:'容量不足',BELOW_ACTION_THRESHOLD:'低于处置阈值',
   CAPACITY_RESERVED:'已预留容量',OUTSIDE_READING_ENVELOPE:'读数超出适用范围',AREA_WITHOUT_HISTORY:'分区缺少历史',
-  OUTSIDE_TRAINING_SUPPORT:'超出训练支持',CALIBRATION_REVIEW:'校准样本不足'};
+  OUTSIDE_TRAINING_SUPPORT:'超出训练支持',CALIBRATION_REVIEW:'校准样本不足',AREA_DRIFT_SUSPENDED:'工位漂移暂缓转人工',
+  SAMPLE_BELOW_MIN:'样本不足继续观测',NO_CURRENT_READINGS:'当前无读数',IMPACT_SUSPECTED:'疑似撞摆',
+  WIND_BEFORE_TIMING:'欠上弦先挂起',POSE_JIG_RECHECK:'姿态夹具复检'};
 const numbers = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 let catalog, active, selected = '', revision = 0, serial = 0, operatorKey = '', ready = false;
 
@@ -34,6 +36,7 @@ function metrics() {
   const {summary,evidence} = active;
   const markers = [[catalog.capacity_label,summary.used + ' / ' + summary.capacity],
     ['排入 / 待复核',(summary.states.scheduled||0)+' / '+(summary.states.manual||0)],
+    ['漂移暂缓工位',(evidence.drift_holds||[]).length],
     ['留出 '+evidence.validation.metric,formatted(evidence.validation.model)],
     ['交付隔离',evidence.source.rejected+' 筆']];
   $('metrics').replaceChildren(...markers.map(([label,value])=>{
@@ -54,10 +57,15 @@ function table(headers, values) {
 function renderModel() {
   const {evidence}=active;
   const {validation,calibration,shift}=evidence;
+  const gateState = {SUSPEND:'暂缓',CONTINUE:'继续排程',OBSERVE:'样本观测',NO_SAMPLE:'无样本',NO_BASELINE:'无历史基线'};
+  const gateRows=(evidence.area_gate||[]).map(item=>
+    [item.area,gateState[item.state]||item.state,item.present_n,formatted(item.max_psi),formatted(item.effective_line),
+     item.reason?(reasonLabels[item.reason]||item.reason):'—']);
   $('model-contents').replaceChildren(
     node('p',`${evidence.model.estimator} · 训练 ${evidence.model.training_count} 笔 · 校准 ${calibration.samples} 笔 · 留出 ${validation.count} 笔`),
     node('p',`历史基线 ${formatted(validation.baseline)} · 区间覆盖 ${validation.covered} / ${validation.count} · 分布外 ${shift.outside}`),
-    table(['分区','留出','误差'],validation.strata.map(item=>[item.area,item.n,formatted(item.loss)])),
+    node('h4','逐工位漂移判定'),
+    table(['工位','处置','待办样本','最大 PSI','报警线','依据'],gateRows),
     table(['漂移特征','PSI','待办'],shift.features.slice(0,4).map(item=>[item.feature,formatted(item.psi),item.live_count])));
 }
 function renderRows() {

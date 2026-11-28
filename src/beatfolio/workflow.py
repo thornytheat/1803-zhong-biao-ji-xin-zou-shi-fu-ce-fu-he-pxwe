@@ -10,6 +10,7 @@ from .balance_signals.service import watch_learn_geometry, watch_signal_row, wat
 from .rate_huber.service import watch_fit, watch_paired, watch_local_sensitivity, watch_measurement_uncertainty, watch_grouped_fit_effects, watch_attribution_breakdown, watch_scored_revisions, watch_low_high_accounts
 from .bench_replay.service import watch_calibrate, watch_evaluate, watch_benchmark, watch_audit_residuals, watch_reliability_points, watch_choose_operating_threshold
 from .jewel_variation.service import watch_watch, watch_conditional_population, watch_isolate_mix, watch_paired_historical_reasons, watch_observable_shift_alerts
+from .jewel_variation.area_gate import watch_area_gate, watch_suspended_areas
 from .chronometer_queue.service import watch_build_plan, watch_judge, watch_affected, watch_reserve_sensitivity, watch_availability_impact
 from .atelier_signoff.service import watch_fingerprint
 
@@ -40,6 +41,9 @@ class Session:
         baseline = watch_benchmark([row.target for row in watch_training if not row.censored],watch_CLASSIFICATION)
         self.validation = watch_evaluate(watch_paired(self.model,audit_rows),self.calibration,baseline,watch_CLASSIFICATION)
         self.shift = watch_watch(watch_training,tuple(self.live_signals.values()),self.geometry)
+        # 逐工位漂移判定只看收件时点已可见的单据，迟到修订不会回溯改变暂缓结论。
+        self.area_gate = watch_area_gate(watch_training,tuple(self.live_signals.values()))
+        self.drift_holds = watch_suspended_areas(self.area_gate)
         self.candidates = tuple(watch_judge(ticket,self.live_signals[ticket.reference],self.calibration,
                                       watch_support_check(self.live_signals[ticket.reference],self.geometry,
                                                     {row.area for row in watch_training}),self.model)
@@ -52,7 +56,9 @@ class Session:
                             'rejected':len(self.source.rejected),'digest':self.source.digest},
                 'replay':watch_embargo_audit(self.replay),'validation':self.validation.public(),
                 'model':self.model.describe(),'calibration':self.calibration.public(),
-                'geometry':self.geometry.inspect(),'shift':self.shift.public(),'as_of':self.clock.scored.isoformat()}
+                'geometry':self.geometry.inspect(),'shift':self.shift.public(),
+                'area_gate':[verdict.public() for verdict in self.area_gate],
+                'drift_holds':list(self.drift_holds),'as_of':self.clock.scored.isoformat()}
 
     def diagnostics(self):
         incoming = tuple(self.live_signals.values())
@@ -70,12 +76,15 @@ class Session:
                 'audited_records':watch_scored_revisions(self.model,self.audit),
                 'conditional_drift':watch_conditional_population(self.shift,self.training,incoming),
                 'composition':watch_isolate_mix(self.training,incoming),
+                'area_gate':[verdict.public() for verdict in self.area_gate],
+                'drift_holds':list(self.drift_holds),
                 'capacity_sensitivity':watch_reserve_sensitivity(self.candidates,watch_BASE_CAPACITY,()),
                 'area_impact':watch_availability_impact(self.candidates,watch_BASE_CAPACITY)}
 
     def preview(self, capacity=watch_BASE_CAPACITY, unavailable=()):
-        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable))}
-        plan = watch_build_plan(self.candidates,capacity,scenario['unavailable'])
+        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable)),
+                    'drift_holds':list(self.drift_holds)}
+        plan = watch_build_plan(self.candidates,capacity,scenario['unavailable'],self.drift_holds)
         key = watch_fingerprint({'source':self.data_key,'scenario':scenario})
         return key, plan, scenario
 

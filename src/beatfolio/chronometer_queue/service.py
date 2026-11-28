@@ -5,12 +5,15 @@ from .solver import watch_ranking, watch_reconcile
 from ..profile import watch_AREA_NAMES
 
 
-def watch_build_plan(candidates, budget, excluded=()):
+def watch_build_plan(candidates, budget, excluded=(), drift_holds=()):
     if not isinstance(budget, int) or isinstance(budget,bool) or not 0 <= budget <= 5000:
         raise ValueError('可用容量须为 0 至 5000 的整数')
     scope = set(excluded)
     if scope.difference(watch_AREA_NAMES):
         raise ValueError('不可用分区不存在')
+    watch_drift = set(drift_holds)
+    if watch_drift.difference(watch_AREA_NAMES):
+        raise ValueError('漂移暂缓分区不存在')
     watch_remaining = budget
     quantities = Counter()
     placements = []
@@ -18,6 +21,8 @@ def watch_build_plan(candidates, budget, excluded=()):
     for watch_item in watch_ranking(candidates):
         if watch_item.reasons:
             watch_placement = watch_Placement(watch_item,'manual',0,None,watch_item.reasons)
+        elif watch_item.area in watch_drift:
+            watch_placement = watch_Placement(watch_item,'manual',0,None,('AREA_DRIFT_SUSPENDED',))
         elif watch_item.area in scope:
             watch_placement = watch_Placement(watch_item,'held',0,None,('AREA_UNAVAILABLE',))
         elif watch_item.prediction < watch_item.cutoff:

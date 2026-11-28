@@ -10,13 +10,21 @@ def test_api_runs_full_business_document(monkeypatch,tmp_path):
     watch_client=TestClient(app)
     assert watch_client.get('/health').json()['status']=='ok'
     before=watch_client.get('/api/plan').json()['report']
-    assert before['summary']['used']>0
+    # 逐工位漂移判定暂缓了全部工位：合格机芯转人工，恒温台分钟不再被占用。
+    assert before['evidence']['drift_holds']
+    assert before['summary']['used']==0
+    assert before['summary']['remaining']==watch_BASE_CAPACITY
+    assert before['summary']['states']['manual']==before['summary']['total']
+    # 转人工的机芯都带有可定位的处置依据（信号证据或工位漂移暂缓）。
+    assert all(row['state']!='manual' or row['resolution'] for row in before['queue'])
     assert before['evidence']['validation']['count']>25
     watch_response=watch_client.post('/api/preview',json={'capacity':0})
     assert watch_response.status_code==200
     after=watch_response.json()['report']
     assert after['summary']['used']==0
-    assert watch_response.json()['comparison']['changed']
+    # 全部机芯已因工位漂移转人工，调整恒温台分钟不再改变任何单据处置。
+    assert watch_response.json()['comparison']['changed']==[]
+    assert after['scenario']['drift_holds']==before['scenario']['drift_holds']
     watch_first=before['queue'][0]['reference']
     assert watch_client.get('/api/records/'+watch_first).json()['reference']==watch_first
     assert watch_client.get('/api/records/not-found').status_code==404
@@ -45,3 +53,23 @@ def test_diagnostics_and_records_cite_same_training_window(monkeypatch,tmp_path)
     assert len(watch_horizon['area_impact'])==3
     assert watch_horizon['capacity_sensitivity'][0]['capacity']==0
     assert watch_horizon['timeline']['queued']==watch_horizon['outlier_reasons']['items']
+
+
+def test_drift_gate_is_stable_across_capacity_scenarios(monkeypatch,tmp_path):
+    monkeypatch.setenv('DECISION_LOG',str(tmp_path/'decisions.db'))
+    watch_client=TestClient(app)
+    first=watch_client.get('/api/plan').json()['report']
+    holds=first['evidence']['drift_holds']
+    assert len(first['evidence']['area_gate'])==3 and holds
+    for capacity in (0,60,watch_BASE_CAPACITY,5000):
+        report=watch_client.post('/api/preview',json={'capacity':capacity}).json()['report']
+        # 漂移判定来自收件时点的单据，与恒温台容量调整完全解耦。
+        assert report['scenario']['drift_holds']==holds
+        assert report['evidence']['drift_holds']==holds
+        assert report['summary']['used']+report['summary']['remaining']==capacity
+        assert all(item['state']!='scheduled' or item['area'] not in holds
+                   for item in report['queue'])
+    diagnostics=watch_client.get('/api/diagnostics').json()
+    assert {row['area'] for row in diagnostics['area_gate']}== \
+           {row['area'] for row in first['evidence']['area_gate']}
+    assert diagnostics['drift_holds']==holds
